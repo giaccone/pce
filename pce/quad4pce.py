@@ -133,6 +133,35 @@ class PceSmolyakGrid():
          self.inverse_index) = self.smolyak_sparse_grid(polynom, level)
 
 
+    @classmethod
+    def from_arrays(cls, x, eps, weight, unique_x, inverse_index):
+        """
+        FROM_ARRAYS builds a PceSmolyakGrid from existing arrays (e.g. loaded
+        from a file created by PolyChaos.export_grid) without recomputing it.
+
+        Parameters
+        ----------
+        x, eps, weight, unique_x, inverse_index (ndarray) :
+            arrays with the same meaning of the attributes of PceSmolyakGrid
+
+        Returns
+        -------
+        grid (PceSmolyakGrid) :
+            the grid object
+
+        AUTHOR: Luca Giaccone (luca.giaccone@polito.it)
+        DATE: 12.12.2026
+        HISTORY:
+        """
+        grid = cls.__new__(cls)
+        grid.x = x
+        grid.eps = eps
+        grid.weight = weight
+        grid.unique_x = unique_x
+        grid.inverse_index = inverse_index
+        return grid
+
+
     def smolyak_sparse_grid(self, polynom, level):
         """
         SMOLYAK_SPARSE_GRID builds a spase grid for multi-dimensional integration.

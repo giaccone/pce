@@ -1,11 +1,14 @@
+import math
 import numpy as np
 from scipy.special import legendre, hermitenorm
 from pce.quad4pce import PceSmolyakGrid
 import pce.util4pce as utl
 from timeit import default_timer as timer
 from joblib import Parallel, delayed
-import pickle
 import warnings
+
+# version of the file format used by PolyChaos.export_grid
+GRID_FORMAT_VERSION = 1
 
 class PolyChaos():
     """
@@ -83,6 +86,7 @@ class PolyChaos():
         self.param = param
         self.coeff = np.empty(0)
         self.grid = None
+        self.level = None
         self.mu = None
         self.sigma = None
 
@@ -233,129 +237,68 @@ class PolyChaos():
             if self.distrib[k].upper() == 'U':
                 factor = factor * (2 * index + 1) / 1
             elif self.distrib[k].upper() == 'N':
-                factor = factor / np.math.factorial(index)
+                factor = factor / math.factorial(index)
         
         return factor
 
     
-    def spectral_projection(self, fun, level, verbose='y', exportgrid=False, importgrid=False, grid_file='pce_grid.pkl', y_file='yval.npz'):
+    def _build_grid(self, level, verbose='y'):
         """
-        SPECTRAL_PROJECTION computes the PCE coefficient using the
-        spectral projection method.
+        _BUILD_GRID generates the Smolyak sparse grid and stores it in self.grid.
 
         Parameters
         ----------
-        fun (function) :
-            python function to be analyzed
         level (int) :
             level of the integration (used to generate the Smolyak Grid)
         verbose (str) :
             flag to enable informative text (default is 'y', i.e. enabled)
-        exportgrid (bool):
-            set to True to export the smolyak sparse grid to file (default is False)
-        importgrid (bool):
-            set to True to import the smolyak sparse grid and the function evaluation from file (default is False)
-        grid_file (str):
-            filename used to export/import the smolyak sparse grid (it's a .pkl file because pickle is used)
-        y_file (str):
-            filename used to import the function evaluations (a .npz is expected)
-
-        AUTHOR: Luca Giaccone (luca.giaccone@polito.it)
-        DATE: 29.12.2018
-        HISTORY:
         """
 
-        if exportgrid and importgrid:
-            warnings.warn("Your code is asking to import and export the PceSmolyakGrid at the same time. Importing has precedence over export.")
+        if verbose == 'y':
+            t1 = timer()
+            print("* generation of smolyak sparse grid ... ", end=' ', flush=True)
 
-        if importgrid:  # load grid and y values
-            
-            # load grid
-            with open(grid_file, 'rb') as file:
-                self.grid = pickle.load(file)
+        self.grid = PceSmolyakGrid(self, level)
+        self.level = level
 
-            if verbose == 'y':
-                print(f"* smolyak sparse grid imported from file {grid_file} ", flush=True)
-            
-            # load external evaluations
-            external_evaluation = np.load(y_file)
-            unique_y = np.copy(external_evaluation['y'])
-
-            if verbose == 'y':
-                print(f"* external evaluations loaded from file {y_file} ", flush=True)
-        
-        elif exportgrid:  # save grid for external computation
-            
-            # create sparse grid
-            # ------------------
-            if verbose == 'y':
-                t1 = timer()
-                print("* generation of smolyak sparse grid ... ", end=' ', flush=True)
-            
-            self.grid = PceSmolyakGrid(self, level)
-            
-            if verbose == 'y':
-                t2 = timer()
-                tel, unit = utl.human_readable_time(t2 - t1)
-                print(f"done {tel :.3f} " + unit)
-
-            # save grid for external computation of y values
-            with open(grid_file, 'wb') as outp:
-                pickle.dump(self.grid, outp, pickle.HIGHEST_PROTOCOL)
-            
-            if verbose == 'y':
-                print(f"* smolyak sparse grid saved on file {grid_file} ", flush=True)
-            
-            return None
-        
-        else:
-            # create sparse grid
-            # ------------------
-            if verbose == 'y':
-                t1 = timer()
-                print("* generation of smolyak sparse grid ... ", end=' ', flush=True)
-            #
-            self.grid = PceSmolyakGrid(self, level)
-            #x, eps, weight, unique_x = smolyak_sparse_grid(self, level)
-            #
-            if verbose == 'y':
-                t2 = timer()
-                tel, unit = utl.human_readable_time(t2 - t1)
-                print(f"done {tel :.3f} " + unit)
+        if verbose == 'y':
+            t2 = timer()
+            tel, unit = utl.human_readable_time(t2 - t1)
+            print(f"done {tel :.3f} " + unit)
 
 
-            # evaluate function at unique points
-            # ----------------------------------
-            if verbose == 'y':
-                t1 = timer()
-                print(f"* evaluation of the function at {self.grid.unique_x.shape[0]} unique points ... ", end=' ', flush=True)
-            #
-            unique_y = fun(self.grid.unique_x)
-            #
-            if verbose == 'y':
-                t2 = timer()
-                tel, unit = utl.human_readable_time(t2 - t1)
-                print(f"done {tel :.3f} " + unit)
-        
+    def _compute_coefficients(self, unique_y, verbose='y'):
+        """
+        _COMPUTE_COEFFICIENTS computes the PCE coefficients given the function
+        values at the unique points of the grid (self.grid.unique_x).
+
+        Parameters
+        ----------
+        unique_y (ndarray) :
+            function values at self.grid.unique_x (same order, first axis)
+        verbose (str) :
+            flag to enable informative text (default is 'y', i.e. enabled)
+        """
+
         # evaluate function at all points
         # -------------------------------
         if verbose == 'y':
             t1 = timer()
             print(f"* build complete function output ({self.grid.x.shape[0]} points) ... ", end=' ', flush=True)
-            #
+
         y = unique_y[self.grid.inverse_index, ...]
-        #
+
         if verbose == 'y':
             t2 = timer()
             tel, unit = utl.human_readable_time(t2 - t1)
             print(f"done {tel :.3f} " + unit)
-        
+
         # coefficient computation
         # -----------------------
         if verbose == 'y':
             t1 = timer()
             print("* coefficient computation ... ", end=' ', flush=True)
-        
+
         # function to compute the k-th coefficient
         def compute_k_coeff(k):
             factor = self.norm_factor(self.multi_index[k])
@@ -363,12 +306,210 @@ class PolyChaos():
         # parallel computation of all coefficients
         coeff = Parallel(n_jobs=-1, verbose=0)(map(delayed(compute_k_coeff), range(self.nt)))
         self.coeff = np.array(coeff)
-        #
+
         if verbose == 'y':
             t2 = timer()
             tel, unit = utl.human_readable_time(t2 - t1)
             print(f"done {tel :.3f} " + unit)
-    
+
+
+    def spectral_projection(self, fun, level, verbose='y'):
+        """
+        SPECTRAL_PROJECTION computes the PCE coefficient using the
+        spectral projection method.
+
+        Parameters
+        ----------
+        fun (function) :
+            python function to be analyzed. It receives an ndarray with
+            shape (n_points, dim) and must return the n_points function values.
+        level (int) :
+            level of the integration (used to generate the Smolyak Grid)
+        verbose (str) :
+            flag to enable informative text (default is 'y', i.e. enabled)
+
+        See also
+        --------
+        export_grid, import_evaluations : same computation when the function
+            is evaluated outside Python (or by someone else).
+
+        AUTHOR: Luca Giaccone (luca.giaccone@polito.it)
+        DATE: 29.12.2018
+        HISTORY:
+        """
+
+        # create sparse grid
+        # ------------------
+        self._build_grid(level, verbose)
+
+        # evaluate function at unique points
+        # ----------------------------------
+        if verbose == 'y':
+            t1 = timer()
+            print(f"* evaluation of the function at {self.grid.unique_x.shape[0]} unique points ... ", end=' ', flush=True)
+
+        unique_y = fun(self.grid.unique_x)
+
+        if verbose == 'y':
+            t2 = timer()
+            tel, unit = utl.human_readable_time(t2 - t1)
+            print(f"done {tel :.3f} " + unit)
+
+        # coefficients
+        # ------------
+        self._compute_coefficients(unique_y, verbose)
+
+
+    def export_grid(self, level, grid_file='pce_grid.npz', verbose='y'):
+        """
+        EXPORT_GRID generates the Smolyak sparse grid and saves it to file, so
+        that the function can be evaluated outside Python (or by someone else).
+
+        The function has to be evaluated at the points stored in the array
+        'unique_x' of the saved file (shape (n_points, dim), one row per point,
+        in global coordinates). The results must then be loaded with
+        import_evaluations, keeping the same order of the points.
+
+        The file is a standard NumPy .npz archive (no pickle) containing:
+            unique_x, x, eps, weight, inverse_index : grid arrays
+            dim, distrib, param, level, format_version : metadata used by
+                import_evaluations to check consistency with the PolyChaos
+
+        Parameters
+        ----------
+        level (int) :
+            level of the integration (used to generate the Smolyak Grid)
+        grid_file (str) :
+            name of the .npz file (default is 'pce_grid.npz')
+        verbose (str) :
+            flag to enable informative text (default is 'y', i.e. enabled)
+
+        Returns
+        -------
+        unique_x (ndarray) :
+            points where the function has to be evaluated.
+
+        AUTHOR: Luca Giaccone (luca.giaccone@polito.it)
+        DATE: 12.12.2026
+        HISTORY:
+        """
+
+        # create sparse grid
+        # ------------------
+        self._build_grid(level, verbose)
+
+        # save grid and metadata
+        # ----------------------
+        np.savez(grid_file,
+                 unique_x=self.grid.unique_x,
+                 x=self.grid.x,
+                 eps=self.grid.eps,
+                 weight=self.grid.weight,
+                 inverse_index=self.grid.inverse_index,
+                 dim=self.dim,
+                 distrib=np.array([d.upper() for d in self.distrib]),
+                 param=np.array(self.param, dtype=float),
+                 level=level,
+                 format_version=GRID_FORMAT_VERSION)
+
+        if verbose == 'y':
+            print(f"* smolyak sparse grid ({self.grid.unique_x.shape[0]} unique points) saved on file {grid_file}", flush=True)
+
+        return self.grid.unique_x
+
+
+    def import_evaluations(self, y_file, grid_file='pce_grid.npz', level=None, verbose='y'):
+        """
+        IMPORT_EVALUATIONS loads a grid created by export_grid and the function
+        evaluations computed externally, then computes the PCE coefficients.
+
+        Parameters
+        ----------
+        y_file (str) :
+            .npz file with the function values stored with key 'y'.
+            The first axis of 'y' must follow the order of 'unique_x' in
+            grid_file. If the key 'x' is also present (points used for the
+            evaluation), it is checked against 'unique_x'.
+        grid_file (str) :
+            .npz file created by export_grid (default is 'pce_grid.npz')
+        level (int) :
+            if provided, it is checked against the level stored in grid_file
+            (default is None, i.e. no check)
+        verbose (str) :
+            flag to enable informative text (default is 'y', i.e. enabled)
+
+        Raises
+        ------
+        ValueError :
+            if the grid does not match this PolyChaos (dim, distrib, param,
+            level) or if the evaluations do not match the grid.
+
+        AUTHOR: Luca Giaccone (luca.giaccone@polito.it)
+        DATE: 12.12.2026
+        HISTORY:
+        """
+
+        # load grid
+        # ---------
+        with np.load(grid_file, allow_pickle=False) as data:
+            grid_data = {key: data[key] for key in data.files}
+
+        # check metadata
+        # --------------
+        file_version = int(grid_data.get('format_version', 0))
+        if file_version != GRID_FORMAT_VERSION:
+            raise ValueError(f"'{grid_file}' has format_version={file_version}, expected {GRID_FORMAT_VERSION}")
+
+        file_dim = int(grid_data['dim'])
+        if file_dim != self.dim:
+            raise ValueError(f"grid in '{grid_file}' has dim={file_dim}, but this PolyChaos has dim={self.dim}")
+
+        file_distrib = [str(d) for d in grid_data['distrib']]
+        self_distrib = [d.upper() for d in self.distrib]
+        if file_distrib != self_distrib:
+            raise ValueError(f"grid in '{grid_file}' has distrib={file_distrib}, but this PolyChaos has distrib={self_distrib}")
+
+        self_param = np.array(self.param, dtype=float)
+        if (grid_data['param'].shape != self_param.shape) or (not np.allclose(grid_data['param'], self_param)):
+            raise ValueError(f"grid in '{grid_file}' has param={grid_data['param'].tolist()}, but this PolyChaos has param={self_param.tolist()}")
+
+        file_level = int(grid_data['level'])
+        if (level is not None) and (level != file_level):
+            raise ValueError(f"grid in '{grid_file}' has level={file_level}, but level={level} was requested")
+
+        self.grid = PceSmolyakGrid.from_arrays(grid_data['x'],
+                                               grid_data['eps'],
+                                               grid_data['weight'],
+                                               grid_data['unique_x'],
+                                               grid_data['inverse_index'])
+        self.level = file_level
+
+        if verbose == 'y':
+            print(f"* smolyak sparse grid imported from file {grid_file}", flush=True)
+
+        # load external evaluations
+        # -------------------------
+        with np.load(y_file, allow_pickle=False) as data:
+            if 'y' not in data.files:
+                raise ValueError(f"'{y_file}' must contain the function values with key 'y'")
+            unique_y = np.array(data['y'])
+            x_eval = np.array(data['x']) if 'x' in data.files else None
+
+        n_points = self.grid.unique_x.shape[0]
+        if unique_y.shape[0] != n_points:
+            raise ValueError(f"'{y_file}' contains {unique_y.shape[0]} values, but the grid has {n_points} unique points")
+
+        if x_eval is not None:
+            if (x_eval.shape != self.grid.unique_x.shape) or (not np.allclose(x_eval, self.grid.unique_x)):
+                raise ValueError(f"points 'x' in '{y_file}' do not match 'unique_x' of the grid (different points or different order)")
+
+        if verbose == 'y':
+            print(f"* external evaluations loaded from file {y_file}", flush=True)
+
+        # coefficients
+        # ------------
+        self._compute_coefficients(unique_y, verbose)
+
 
     def norm_fit(self, plot='n'):
         """

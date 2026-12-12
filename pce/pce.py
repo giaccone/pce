@@ -4,6 +4,8 @@ from pce.quad4pce import PceSmolyakGrid
 import pce.util4pce as utl
 from timeit import default_timer as timer
 from joblib import Parallel, delayed
+import pickle
+import warnings
 
 class PolyChaos():
     """
@@ -236,7 +238,7 @@ class PolyChaos():
         return factor
 
     
-    def spectral_projection(self, fun, level, verbose='y'):
+    def spectral_projection(self, fun, level, verbose='y', exportgrid=False, importgrid=False, grid_file='pce_grid.pkl', y_file='yval.npz'):
         """
         SPECTRAL_PROJECTION computes the PCE coefficient using the
         spectral projection method.
@@ -249,38 +251,91 @@ class PolyChaos():
             level of the integration (used to generate the Smolyak Grid)
         verbose (str) :
             flag to enable informative text (default is 'y', i.e. enabled)
+        exportgrid (bool):
+            set to True to export the smolyak sparse grid to file (default is False)
+        importgrid (bool):
+            set to True to import the smolyak sparse grid and the function evaluation from file (default is False)
+        grid_file (str):
+            filename used to export/import the smolyak sparse grid (it's a .pkl file because pickle is used)
+        y_file (str):
+            filename used to import the function evaluations (a .npz is expected)
 
         AUTHOR: Luca Giaccone (luca.giaccone@polito.it)
         DATE: 29.12.2018
         HISTORY:
         """
 
-        # create sparse grid
-        # ------------------
-        if verbose == 'y':
-            t1 = timer()
-            print("* generation of smolyak sparse grid ... ", end=' ', flush=True)
-        #
-        self.grid = PceSmolyakGrid(self, level)
-        #x, eps, weight, unique_x = smolyak_sparse_grid(self, level)
-        #
-        if verbose == 'y':
-            t2 = timer()
-            tel, unit = utl.human_readable_time(t2 - t1)
-            print(f"done {tel :.3f} " + unit)
+        if exportgrid and importgrid:
+            warnings.warn("Your code is asking to import and export the PceSmolyakGrid at the same time. Importing has precedence over export.")
 
-        # evaluate function at unique points
-        # ----------------------------------
-        if verbose == 'y':
-            t1 = timer()
-            print(f"* evaluation of the function at {self.grid.unique_x.shape[0]} unique points ... ", end=' ', flush=True)
-        #
-        unique_y = fun(self.grid.unique_x)
-        #
-        if verbose == 'y':
-            t2 = timer()
-            tel, unit = utl.human_readable_time(t2 - t1)
-            print(f"done {tel :.3f} " + unit)
+        if importgrid:  # load grid and y values
+            
+            # load grid
+            with open(grid_file, 'rb') as file:
+                self.grid = pickle.load(file)
+
+            if verbose == 'y':
+                print(f"* smolyak sparse grid imported from file {grid_file} ", flush=True)
+            
+            # load external evaluations
+            external_evaluation = np.load(y_file)
+            unique_y = np.copy(external_evaluation['y'])
+
+            if verbose == 'y':
+                print(f"* external evaluations loaded from file {y_file} ", flush=True)
+        
+        elif exportgrid:  # save grid for external computation
+            
+            # create sparse grid
+            # ------------------
+            if verbose == 'y':
+                t1 = timer()
+                print("* generation of smolyak sparse grid ... ", end=' ', flush=True)
+            
+            self.grid = PceSmolyakGrid(self, level)
+            
+            if verbose == 'y':
+                t2 = timer()
+                tel, unit = utl.human_readable_time(t2 - t1)
+                print(f"done {tel :.3f} " + unit)
+
+            # save grid for external computation of y values
+            with open(grid_file, 'wb') as outp:
+                pickle.dump(self.grid, outp, pickle.HIGHEST_PROTOCOL)
+            
+            if verbose == 'y':
+                print(f"* smolyak sparse grid saved on file {grid_file} ", flush=True)
+            
+            return None
+        
+        else:
+            # create sparse grid
+            # ------------------
+            if verbose == 'y':
+                t1 = timer()
+                print("* generation of smolyak sparse grid ... ", end=' ', flush=True)
+            #
+            self.grid = PceSmolyakGrid(self, level)
+            #x, eps, weight, unique_x = smolyak_sparse_grid(self, level)
+            #
+            if verbose == 'y':
+                t2 = timer()
+                tel, unit = utl.human_readable_time(t2 - t1)
+                print(f"done {tel :.3f} " + unit)
+
+
+            # evaluate function at unique points
+            # ----------------------------------
+            if verbose == 'y':
+                t1 = timer()
+                print(f"* evaluation of the function at {self.grid.unique_x.shape[0]} unique points ... ", end=' ', flush=True)
+            #
+            unique_y = fun(self.grid.unique_x)
+            #
+            if verbose == 'y':
+                t2 = timer()
+                tel, unit = utl.human_readable_time(t2 - t1)
+                print(f"done {tel :.3f} " + unit)
         
         # evaluate function at all points
         # -------------------------------
@@ -367,7 +422,7 @@ class PolyChaos():
             # text box
             ax = plt.gca()
             props = dict(boxstyle='round', facecolor='white', alpha=0.9, linewidth=2)
-            ax.text(0.05, 0.95, f"$\mu={self.mu :.4f}$\n$\sigma={self.sigma  :.4f}$",
+            ax.text(0.05, 0.95, f"$\\mu={self.mu :.4f}$\n$\\sigma={self.sigma  :.4f}$",
                     verticalalignment='top', bbox=props, fontsize=14, transform=ax.transAxes)
             
             # set grid and layout
@@ -453,7 +508,6 @@ class PolyChaos():
         """
 
         if self.coeff.shape == (0, ):
-            import warnings
             warnings.warn('PCE coeffiecients are not yet computed.')
         else:            
             # initialization

@@ -64,7 +64,7 @@ class PolyChaos():
                 if k > kmax - 1:
                     msg += ' ... '
                     break
-                elif k == len(self.param) - 1:
+                elif k == len(self.coeff) - 1:
                     msg += str(ele)
                 else:
                     msg += str(ele) + " , "
